@@ -366,10 +366,11 @@ details.map summary { cursor: pointer; font-weight: 600; }
     return new Date(+p.year, +p.month - 1, +p.day);
   }
 
-  // Date_ordered: the Friday of this week (US Eastern time); Saturday and Sunday roll to the next Friday.
+  // Date_ordered: the Friday of this week. A week runs Sunday to Saturday (US Eastern time),
+  // so Saturday goes back to the day before and Sunday starts a new week.
   function orderFriday(d) {
     const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    x.setDate(x.getDate() + ((5 - x.getDay() + 7) % 7));
+    x.setDate(x.getDate() + (5 - x.getDay()));
     return x;
   }
 
@@ -833,7 +834,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
       ['Bundle_size', 'File 1 Bundle Size'], ['Unit_price', 'File 1 Unit Cost'], ['Order_quantity', 'File 1 Recommended Qty. × Bundle Size'],
       ['Target_sell_price', 'File 1 90Days Average'], ['profit', 'File 1 Profit Per Unit'], ['Roi', 'File 1 ROI'],
       ['Breakeven_price', 'File 1 Breakeven'], ['Distributor', 'File 1 DISTRIBUTOR'],
-      ['Date_ordered', 'Friday of the current week, US Eastern time (Saturday and Sunday use the next Friday)'],
+      ['Date_ordered', 'Friday of the current week, Sunday to Saturday, US Eastern time'],
       ['Order_id', 'File 2 ITEM NUMBER, matched by UPC'], ['Invoice_number', 'Left blank'], ['Notes', 'Left blank'], ['Client', 'File 1 Client']
     ];
     els.mapList.innerHTML = MAP.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
