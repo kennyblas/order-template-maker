@@ -25,5 +25,5 @@ Rows that fail are listed on the page under **Left out**, with the reason.
 
 Tracking_code (blank) · Asin · upc/gtin · Brand (File 1) · Product_name (File 1 TITLE) · Amz_link · Category (Keepa) ·
 Bundle_size · Unit_price · Order_quantity (Recommended Qty. × Bundle Size) · Target_sell_price (90Days Average) · profit · Roi ·
-Breakeven_price · Distributor · Date_ordered (Friday of the current week; Sat/Sun use the next Friday) ·
+Breakeven_price · Distributor · Date_ordered (Friday of the current Sunday-to-Saturday week, US Eastern time) ·
 Order_id (File 2 ITEM NUMBER) · Invoice_number (blank) · Notes (blank) · Client
