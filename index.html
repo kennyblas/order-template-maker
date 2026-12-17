@@ -358,7 +358,15 @@ details.map summary { cursor: pointer; font-weight: 600; }
   }
   const storageOk = v => ieq(v, 'No Limit') || (() => { const p = storagePct(v); return p !== null && p < 100; })();
 
-  // Date_ordered: the Friday of this week; Saturday and Sunday roll to the next Friday.
+  // "Today" in US Eastern time (New York), whatever time zone the computer's clock is set to.
+  // Friday evening in the US is already Saturday in Manila, which used to roll the date to next week.
+  function nyToday() {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric' })
+      .formatToParts(new Date()).map(x => [x.type, x.value]));
+    return new Date(+p.year, +p.month - 1, +p.day);
+  }
+
+  // Date_ordered: the Friday of this week (US Eastern time); Saturday and Sunday roll to the next Friday.
   function orderFriday(d) {
     const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     x.setDate(x.getDate() + ((5 - x.getDay() + 7) % 7));
@@ -515,7 +523,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
     o2i: { map: new Map(), codes: '', at: null, busy: false, error: '', missing: [], duplicates: [] },
     cats: loadCats(),
     rows: [], left: [], total: 0,
-    orderDate: isoOf(orderFriday(new Date())),
+    orderDate: isoOf(orderFriday(nyToday())),
     includeHeader: !!store.get('otm.includeHeader'),
     key: remember ? (store.get('otm.key') || '') : '',
     remember,
@@ -825,14 +833,14 @@ details.map summary { cursor: pointer; font-weight: 600; }
       ['Bundle_size', 'File 1 Bundle Size'], ['Unit_price', 'File 1 Unit Cost'], ['Order_quantity', 'File 1 Recommended Qty. × Bundle Size'],
       ['Target_sell_price', 'File 1 90Days Average'], ['profit', 'File 1 Profit Per Unit'], ['Roi', 'File 1 ROI'],
       ['Breakeven_price', 'File 1 Breakeven'], ['Distributor', 'File 1 DISTRIBUTOR'],
-      ['Date_ordered', 'Friday of the current week (Saturday and Sunday use the next Friday)'],
+      ['Date_ordered', 'Friday of the current week, US Eastern time (Saturday and Sunday use the next Friday)'],
       ['Order_id', 'File 2 ITEM NUMBER, matched by UPC'], ['Invoice_number', 'Left blank'], ['Notes', 'Left blank'], ['Client', 'File 1 Client']
     ];
     els.mapList.innerHTML = MAP.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
 
   function renderDateHint() {
-    const auto = isoOf(orderFriday(new Date()));
+    const auto = isoOf(orderFriday(nyToday()));
     els.dateHint.textContent = state.orderDate === auto ? 'This week’s Friday' : `Changed from this week’s Friday (${fmtDate(auto)})`;
   }
 
@@ -1019,7 +1027,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
     const pend = state.rows.filter(r => r._cat === 'pending').length;
     let buf;
     try { buf = xlsxBuffer(); } catch (e) { toast('Couldn’t build the .xlsx file.'); return; }
-    const [y, m, d] = (state.orderDate || isoOf(new Date())).split('-');
+    const [y, m, d] = (state.orderDate || isoOf(nyToday())).split('-');
     const name = `Order Template ${m}-${d}-${y.slice(2)}.xlsx`;
     download(name, buf);
     toast(pend ? `Downloaded ${name}. ${plural(pend, 'line has', 'lines have')} no category yet.` : `Downloaded ${name}`);
@@ -1029,7 +1037,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
     if (!state.left.length) return;
     let buf;
     try { buf = leftBuffer(); } catch (e) { toast('Couldn’t build the left-out file.'); return; }
-    const [y, m, d] = (state.orderDate || isoOf(new Date())).split('-');
+    const [y, m, d] = (state.orderDate || isoOf(nyToday())).split('-');
     const name = `Left out ${m}-${d}-${y.slice(2)}.xlsx`;
     download(name, buf);
     toast(`Downloaded ${name}`);
