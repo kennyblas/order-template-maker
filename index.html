@@ -196,6 +196,17 @@ details.map summary { cursor: pointer; font-weight: 600; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { .toast, .drop { transition: none; } .spin { animation: none; } }
 @media (max-width: 640px) { .actions { margin-left: 0; width: 100%; } .actions button { flex: 1 1 auto; justify-content: center; } }
+
+/* Send to Sheets + Pipeline */
+dialog.send { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); padding: 20px; width: min(620px, calc(100vw - 32px)); box-shadow: var(--shadow); }
+dialog.send::backdrop { background: rgba(10, 18, 15, .5); }
+dialog.send h2 { font-family: var(--f-display); font-stretch: 112%; font-weight: 600; font-size: var(--t-lg); margin: 0 0 4px; }
+.scards { display: grid; gap: 12px; margin: 14px 0; }
+.scard { border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 10px; }
+.srow { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; }
+.srow .field { flex: 1 1 200px; }
+.srow b { font-family: var(--f-mono); font-weight: 500; }
+.sfoot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -288,6 +299,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
           <button id="xlsxBtn" class="primary" type="button">Download .xlsx</button>
           <button id="ofBtn" type="button">Download order format</button>
           <button id="copyBtn" type="button">Copy rows</button>
+          <button id="sendBtn" type="button" hidden>Send to Sheets + Pipeline</button>
         </div>
       </div>
       <div class="stats" id="stats"></div>
@@ -310,6 +322,12 @@ details.map summary { cursor: pointer; font-weight: 600; }
     </details>
   </main>
 </div>
+<dialog class="send" id="sendDlg" aria-labelledby="h-send">
+  <h2 id="h-send">Send to Sheets + Pipeline</h2>
+  <p class="hint" id="sendHint"></p>
+  <div class="scards" id="sendCards"></div>
+  <div class="sfoot"><button id="sendClose" type="button">Close</button><button id="sendGo" class="primary" type="button">Send</button></div>
+</dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -344,6 +362,28 @@ details.map summary { cursor: pointer; font-weight: 600; }
     ['item', 'C', 'ITEM NUMBER', ['itemnumber', 'itemno']],
     ['days', 'N', 'Days remaining', ['daysremaining']]
   ];
+  // Pipeline's spelling: "KeHE DC 27" or plain "KeHE" (with File 2's one DC) becomes "Kehe DC27". Others stay as typed.
+  function sendName(dist, dcs) {
+    const s = str(dist);
+    if (!/^kehe\b/i.test(s)) return s;
+    const m = /dc\s*-?\s*0*(\d{1,2})\b/i.exec(s), dc = m ? m[1] : dcs && dcs.length === 1 ? dcs[0] : '';
+    return dc ? 'Kehe DC' + String(dc).padStart(2, '0') : s;
+  }
+  // One group per distributor, plus the lines that can't be sent.
+  function sendGroups(rows, dcs) {
+    const groups = new Map(), bad = [];
+    for (const r of rows) {
+      const miss = [];
+      if (!r.Distributor) miss.push('distributor');
+      if (!(typeof r.Unit_price === 'number' && r.Unit_price > 0)) miss.push('price');
+      if (!(typeof r.Order_quantity === 'number' && r.Order_quantity > 0)) miss.push('quantity');
+      if (miss.length) { bad.push(`File 1 row ${r._line} (${r.Asin}): no ${miss.join(', ')}`); continue; }
+      const name = sendName(r.Distributor, dcs), k = name.toLowerCase();
+      if (!groups.has(k)) groups.set(k, { name, rows: [], total: 0 });
+      const g = groups.get(k); g.rows.push(r); g.total += r.Unit_price * r.Order_quantity;
+    }
+    return { groups: [...groups.values()], bad };
+  }
 
   const CI = l => { let n = 0; for (const ch of l) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
   const isBlank = v => v === undefined || v === null || String(v).trim() === '';
@@ -419,15 +459,16 @@ details.map summary { cursor: pointer; font-weight: 600; }
     const h = findHeader(aoa, isF2Header);
     if (h < 0) return null;
     const { cols, byPos } = resolveCols(aoa[h], F2);
-    const map = new Map();
+    const map = new Map(), dcs = new Set(), dcCol = (aoa[h] || []).findIndex(v => norm(v) === 'dc');
     let count = 0;
     for (let i = h + 1; i < aoa.length; i++) {
       const r = aoa[i]; if (!r) continue;
       const k = upcKey(r[cols.upc]); if (!k) continue;
       count++;
+      const dm = dcCol >= 0 && /^\D*0*(\d{1,2})\s*$/.exec(str(r[dcCol])); if (dm) dcs.add(dm[1]);
       if (!map.has(k)) map.set(k, { item: r[cols.item], days: r[cols.days] });
     }
-    return { map, count, byPos, headerLine: h + 1 };
+    return { map, count, byPos, dcs: [...dcs], headerLine: h + 1 };
   }
   const storeCodes = s1 => [...new Set(s1.rows.map(({ r }) => str(r[s1.cols.store]).toUpperCase()).filter(Boolean))];
 
@@ -472,7 +513,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
         Target_sell_price: num(g('avg90')), profit: num(g('profit')), Roi: num(g('roi')), Breakeven_price: num(g('breakeven')),
         Distributor: str(g('dist')), Date_ordered: '', Order_id: idOut(sbd.item),
         Invoice_number: '', Notes: '', Client: str(g('client')),
-        _line: line, _cat: 'pending', _store: store
+        _line: line, _cat: 'pending', _store: store, _item: str(sbd.item)
       });
     }
     return { rows, left, total: s1.rows.length };
@@ -630,6 +671,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
     store.set('otm.cats.root', o);
   }
 
+  const SEND_TEST = new URLSearchParams(location.search).get('sbtest') === '1';
+
   /* ---------- State ---------- */
   const remember = !!store.get('otm.remember');
   const state = {
@@ -657,7 +700,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
     xlsxBtn: $('xlsxBtn'), copyBtn: $('copyBtn'), stats: $('stats'), notes: $('notes'), tbl: $('tbl'),
     leftTbl: $('leftTbl'), leftCount: $('leftCount'), leftBtn: $('leftBtn'), fallback: $('fallback'), fallbackText: $('fallbackText'),
     toast: $('toast'), mapList: $('mapList'),
-    file3: $('file3'), drop3: $('drop3'), csStatus: $('csStatus'), csClear: $('csClear'), ofBtn: $('ofBtn')
+    file3: $('file3'), drop3: $('drop3'), csStatus: $('csStatus'), csClear: $('csClear'), ofBtn: $('ofBtn'),
+    sendBtn: $('sendBtn'), sendDlg: $('sendDlg'), sendHint: $('sendHint'), sendCards: $('sendCards'), sendClose: $('sendClose'), sendGo: $('sendGo')
   };
 
   /* ---------- Sign in (same o2i Google login as the Offer Sheet Maker) ---------- */
@@ -910,7 +954,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
 
   function renderOutput() {
     const rows = state.rows, has = rows.length > 0;
-    els.xlsxBtn.disabled = !has; els.copyBtn.disabled = !has; els.ofBtn.disabled = !has;
+    els.xlsxBtn.disabled = !has; els.copyBtn.disabled = !has; els.ofBtn.disabled = !has; els.sendBtn.disabled = !has && !SEND_TEST;
     const units = rows.reduce((a, r) => a + (typeof r.Order_quantity === 'number' ? r.Order_quantity : 0), 0);
     const cost = rows.reduce((a, r) => a + (typeof r.Order_quantity === 'number' && typeof r.Unit_price === 'number' ? r.Order_quantity * r.Unit_price : 0), 0);
     const clients = new Set(rows.map(r => r.Client.toLowerCase()).filter(Boolean)).size;
@@ -1282,6 +1326,100 @@ details.map summary { cursor: pointer; font-weight: 600; }
     await idb.del('cheatsheet');
     renderCheatsheet(); toast('Cheatsheet removed from this browser');
   });
+
+  /* ---------- Send to Sheets + Pipeline ----------
+     One Google Sheet and one Pipeline row (Source: SB Reorder) per distributor. The server function is sb-reorder-send in the OMS
+     project (repo oms-portal); it checks this page's sign-in, holds the Google key and stops doubles. */
+  let send = null; // { date, cards: [{ name, rows, total, st, rid, id, ... }], busy }
+  // Order_id goes as text exactly as in File 2, so leading zeros stay.
+  const sendRows = rows => [OUT, ...rows.map(r => OUT.map(h => { const v = h === 'Order_id' && r._item ? r._item : r[h]; return v === undefined || v === '' ? null : h === 'Order_id' || h === 'upc/gtin' ? String(v) : v; }))];
+  const newId = () => crypto.randomUUID();
+  function openSend(rows, date, dcs) {
+    const { groups, bad } = sendGroups(rows, dcs);
+    const stop = !date ? 'Pick the order date first.' : bad.length ? `Fix these in File 1 first, nothing was sent: ${bad.slice(0, 5).join('; ')}${bad.length > 5 ? `; and ${bad.length - 5} more` : ''}.` : '';
+    send = { date, stop, noCat: rows.filter(r => !r.Category).length, busy: false, cards: stop ? [] : groups.map(g => ({ ...g, st: 'ready', rid: newId() })) };
+    renderSend(); els.sendDlg.showModal();
+  }
+  function renderSend() {
+    const s = send, left = s.cards.filter(c => c.st === 'ready' || c.st === 'error').length;
+    els.sendHint.innerHTML = s.stop ? `<span class="err" style="display:block">${esc(s.stop)}</span>`
+      : `Order date <b>${esc(fmtDate(s.date))}</b>. Each distributor gets one Google Sheet and one Pipeline row.` + (s.noCat ? ` ${plural(s.noCat, 'line has', 'lines have')} no category yet.` : '');
+    els.sendCards.innerHTML = s.cards.map((c, i) => {
+      const btn = (act, label, x = '', cls = '') => `<button type="button" class="${cls}" data-i="${i}" data-act="${act}" data-x="${esc(x)}"${s.busy ? ' disabled' : ''}>${esc(label)}</button>`;
+      const link = c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">Open Sheet</a>` : '';
+      let kind = '', body = '';
+      if (c.st === 'busy') { kind = 'busy'; body = '<span class="spin" aria-hidden="true"></span><span>Sending… this can take up to a minute.</span>'; }
+      else if (c.st === 'done') { kind = 'ok'; body = `<span>Sent to Sheets and Pipeline.${c.kept ? ' The amount typed in Pipeline was kept.' : ''} ${link}</span>`; }
+      else if (c.st === 'skipped') { kind = 'idle'; body = `<span>${esc(c.msg)} ${link}</span>`; }
+      else if (c.st === 'error') { kind = 'err'; body = `<span>${esc(c.msg)} ${link}</span>`; }
+      else if (c.st === 'already') { kind = 'warn'; body = '<span>This reorder was already sent. What do you want to do?</span>'; }
+      else if (c.st === 'match') { kind = 'warn'; body = `<span>The Sheet is ready. Pipeline already has a hand-typed reorder row for this distributor and date. Is it the same one? ${link}</span>`; }
+      let acts = '';
+      if (c.st === 'already') acts = c.orders.map(o => btn('update', `Update ${o.sheet_title}${o.amount == null ? '' : ` (${usd.format(o.amount)})`}`, o.id, 'primary')).join('') + btn('separate', 'Add as a separate order') + btn('cancel', 'Cancel');
+      if (c.st === 'match') acts = c.matches.map(m => btn('link', `Use that row (${m.order_amount == null ? 'no amount' : usd.format(m.order_amount)}${m.note ? ', ' + m.note : ''})`, m.id, 'primary')).join('') + btn('new', 'Add a new row');
+      return `<div class="scard"><div class="srow">
+        <div class="field"><label for="sn${i}">Distributor in Pipeline</label><input id="sn${i}" data-name="${i}" maxlength="100" value="${esc(c.name)}"${c.st === 'ready' && !s.busy ? '' : ' disabled'}></div>
+        <span><b>${plural(c.rows.length, 'line', 'lines')}</b></span><span><b>${usd.format(c.total)}</b></span></div>
+        ${body ? `<div class="kstatus" data-kind="${kind}" role="status">${body}</div>` : ''}${acts ? `<div class="srow">${acts}</div>` : ''}</div>`;
+    }).join('');
+    els.sendGo.hidden = !left; els.sendGo.disabled = s.busy;
+    els.sendGo.textContent = s.cards.some(c => c.st === 'error') ? 'Retry' : 'Send';
+    els.sendClose.disabled = s.busy;
+  }
+  async function sendCard(c, extra) {
+    c.last = extra; c.st = 'busy'; renderSend();
+    let j;
+    try {
+      const { data } = await sb.auth.getSession();
+      const token = data && data.session && data.session.access_token;
+      if (!token) throw new Error('Your session ended. Sign in again.');
+      const res = await fetch(C.SEND_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-token': token },
+        body: JSON.stringify({ distributor: c.name.trim(), date_ordered: send.date, rows: sendRows(c.rows), request_id: c.rid, ...extra }) });
+      j = await res.json();
+    } catch (e) {
+      c.st = 'error'; c.msg = e instanceof TypeError || e instanceof SyntaxError ? 'No answer from the server. Press Retry; it won’t make a double.' : e.message;
+      renderSend(); return;
+    }
+    if (j.id) c.id = j.id;
+    if (j.sheet && j.sheet.url) c.url = j.sheet.url;
+    const p = j.pipeline || {};
+    if (j.code === 'already_sent') { c.st = 'already'; c.orders = j.orders || []; }
+    else if (j.ok && p.ok) { c.st = 'done'; c.kept = p.kept_manual; }
+    else if (j.ok && p.code === 'manual_match') { c.st = 'match'; c.matches = p.matches || []; }
+    else {
+      c.st = 'error'; c.msg = j.ok ? `The Sheet is ready, but Pipeline wasn’t updated: ${p.error || 'unknown problem'}. Press Retry.` : `Not sent: ${j.error || 'unknown problem'}`;
+      if (j.ok) c.last = { ...extra, mode: 'update', id: j.id };
+    }
+    renderSend();
+  }
+  async function runSend(list) {
+    send.busy = true;
+    try { for (const [c, extra] of list) await sendCard(c, extra); } finally { send.busy = false; renderSend(); }
+  }
+  els.sendBtn.addEventListener('click', () => {
+    if (SEND_TEST) { // fake data only, never the files dropped in the page
+      const line = (Asin, q) => ({ ...Object.fromEntries(OUT.map(h => [h, ''])), Asin, 'upc/gtin': '012345678905', Brand: 'TEST', Product_name: 'TEST ONLY, NOT AN ORDER', Category: 'TEST', Bundle_size: 1, Unit_price: 5, Order_quantity: q,
+        Target_sell_price: 9.99, profit: 1.5, Roi: 0.25, Breakeven_price: 8, Distributor: 'ZZ TEST', Date_ordered: isoOf(nyToday()), Order_id: '000123', Client: 'TEST', _line: 0 });
+      openSend([line('B000000001', 2), line('B000000002', 4)], isoOf(nyToday()), []);
+    } else if (state.rows.length) openSend(state.rows, state.orderDate, state.s2 && state.s2.dcs);
+  });
+  els.sendGo.addEventListener('click', () => {
+    if (send.busy) return;
+    if (send.cards.some(c => !c.name.trim())) { els.sendHint.innerHTML = '<span class="err" style="display:block">Type the distributor name first.</span>'; return; }
+    runSend(send.cards.filter(c => c.st === 'ready' || c.st === 'error').map(c => [c, c.last || { mode: 'create' }]));
+  });
+  els.sendClose.addEventListener('click', () => els.sendDlg.close());
+  els.sendDlg.addEventListener('cancel', e => { if (send && send.busy) e.preventDefault(); });
+  els.sendCards.addEventListener('input', e => { const i = e.target.dataset.name; if (i !== undefined) send.cards[i].name = e.target.value; });
+  els.sendCards.addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]'); if (!b || send.busy) return;
+    const c = send.cards[b.dataset.i], x = b.dataset.x;
+    if (b.dataset.act === 'cancel') { c.st = 'skipped'; c.msg = 'Cancelled. Nothing changed.'; renderSend(); return; }
+    const extra = { update: { mode: 'update', id: x }, separate: { mode: 'separate' }, link: { mode: 'update', id: c.id, link_row_id: x }, new: { mode: 'update', id: c.id, force_new: true } }[b.dataset.act];
+    runSend([[c, extra]]);
+  });
+  if (SEND_TEST) els.sendBtn.textContent = 'TEST: send a fake reorder';
+  els.sendBtn.hidden = !(C.SEND_URL && (C.SEND_ON || SEND_TEST));
 
   /* ---------- Boot ---------- */
   els.orderDate.value = state.orderDate;

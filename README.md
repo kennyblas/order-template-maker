@@ -38,3 +38,9 @@ Order_id (File 2 ITEM NUMBER) · Invoice_number (blank) · Notes (blank) · Clie
 The same UPC ordered for several clients is one row with the quantities added up.
 The page warns (in step 3, next to the order lines, and when downloading) if the order date isn't in the cheatsheet's month, taken from its file name, e.g. 2026_DECEMBER_CHEATSHEET.xlsx.
 Drop the month's cheatsheet in step 3 once; the page keeps it in the browser until a new one is dropped.
+
+## Send to Sheets + Pipeline
+
+Makes one Google Sheet (drive OMS Order Sheets) and one Pipeline row (Source: SB Reorder) per distributor.
+Sending the same distributor and date again asks: update, add as a separate order, or cancel.
+The server function `sb-reorder-send` is in the oms-portal repo. `SEND_ON` in `config.js` shows or hides the button; `?sbtest=1` shows a test button that sends fake data only.
