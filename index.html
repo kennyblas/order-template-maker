@@ -1022,6 +1022,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
   // Order format: tab "cheatsheet" (the cheatsheet's own columns + ORDER QTY) and tab "regular" (ITEM NUMBER · UPC · ORDER QTY · SP ORDER ?).
   const CS_HEADER = ['DC27', 'ITEM', 'UPC', 'BRAND', 'DESCRIPTION', 'SIZE', 'UOM', 'UOS', 'PACK', 'DC \nWHLSL', 'DC \nRETAIL', 'ITEM STATUS', 'NET DEAL', 'USA WHOLESALE SPECIAL PRICING', 'UNTIL DATE', 'ORDER QTY', 'SP ORDER ?'];
   const upcNum = k => /^\d{1,15}$/.test(k) ? Number(k) : k;
+  // The cheatsheet stores some numbers as text ("27", "00266897", "10"); the order format has them as numbers.
+  const digitsToNum = v => typeof v === 'string' && /^\d{1,15}$/.test(v.trim()) ? Number(v.trim()) : v;
   function cellOf(v, z) {
     if (typeof v === 'number') return z ? { t: 'n', v, z } : { t: 'n', v };
     if (typeof v === 'boolean') return { t: 'b', v };
@@ -1033,7 +1035,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
     const w1 = {};
     head.forEach((h, c) => { w1[enc(0, c)] = { t: 's', v: h }; });
     of.cheat.forEach((g, i) => {
-      cs.rows[g.ci].forEach((v, c) => { if (!isBlank(v)) w1[enc(i + 1, c)] = cellOf(v, c === upcCol || c === cs.item ? '0' : ''); });
+      cs.rows[g.ci].forEach((v, c) => { if (!isBlank(v)) w1[enc(i + 1, c)] = cellOf(digitsToNum(v), c === upcCol || c === cs.item ? '0' : ''); });
       if (g.qty !== '') w1[enc(i + 1, qc)] = { t: 'n', v: g.qty };
     });
     w1['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: of.cheat.length, c: head.length - 1 } });
