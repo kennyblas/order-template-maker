@@ -94,6 +94,8 @@ h1 { font-family: var(--f-display); font-stretch: 112%; font-weight: 800; font-s
 .drop-title u { color: var(--accent); text-underline-offset: 3px; }
 .drop-hint { color: var(--muted); font-size: var(--t-sm); font-family: var(--f-mono); }
 .drop.busy { pointer-events: none; opacity: .7; }
+.drop.slim { padding: 12px 14px; }
+.drop.slim .drop-title { font-size: var(--t-sm); }
 
 .status { display: grid; gap: 8px; font-size: var(--t-sm); }
 .filemeta { color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
@@ -259,6 +261,15 @@ details.map summary { cursor: pointer; font-weight: 600; }
           <div class="kstatus" id="kStatus" role="status" aria-live="polite"></div>
           <p class="hint">Root category by ASIN, 1 Keepa token per ASIN. Only order lines are looked up, and found categories are remembered in this browser.</p>
         </div>
+        <div class="lk">
+          <div class="lkhead"><h3 class="sub">KeHE cheatsheet</h3><button class="link" id="csClear" type="button">Forget cheatsheet</button></div>
+          <label class="drop slim" id="drop3">
+            <input type="file" id="file3" accept=".xlsx,.xlsm,.xls,.csv">
+            <span class="drop-title">Drop this month’s cheatsheet or <u>choose a file</u></span>
+          </label>
+          <div class="kstatus" id="csStatus" role="status" aria-live="polite"></div>
+          <p class="hint">For the order format: items on the cheatsheet go on its cheatsheet tab, the rest on the regular tab. Kept in this browser until you drop a new one.</p>
+        </div>
       </section>
     </div>
 
@@ -275,6 +286,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
         <label class="check"><input type="checkbox" id="incHeader"> Copy with header row</label>
         <div class="actions">
           <button id="xlsxBtn" class="primary" type="button">Download .xlsx</button>
+          <button id="ofBtn" type="button">Download order format</button>
           <button id="copyBtn" type="button">Copy rows</button>
         </div>
       </div>
@@ -475,6 +487,57 @@ details.map summary { cursor: pointer; font-weight: 600; }
     }
     return m;
   }
+  // KeHE cheatsheet: the month's deal list (DC27 · ITEM · UPC · BRAND … NET DEAL … UNTIL DATE · ORDER QTY · SP ORDER ?).
+  const itemKey = v => isBlank(v) ? '' : String(typeof v === 'number' ? Math.round(v) : v).trim().replace(/^0+/, '');
+  const isCsHeader = ns => ns.includes('item') && ns.includes('upc') && ns.includes('netdeal');
+  function parseCheatsheet(aoa) {
+    const h = findHeader(aoa, isCsHeader);
+    if (h < 0) return null;
+    const hr = aoa[h] || [], ns = hr.map(norm);
+    const qi = ns.indexOf('orderqty'), ui = ns.indexOf('untildate'), si = ns.findIndex(k => k.startsWith('sporder'));
+    let base = qi >= 0 ? qi : ui >= 0 ? ui + 1 : ns.length;
+    while (base > 0 && !ns[base - 1]) base--;
+    const header = [...hr.slice(0, base).map(v => isBlank(v) ? '' : String(v)),
+      qi >= 0 ? String(hr[qi]) : 'ORDER QTY', si >= 0 ? String(hr[si]) : 'SP ORDER ?'];
+    const item = ns.indexOf('item'), upc = ns.indexOf('upc');
+    const rows = [];
+    for (let i = h + 1; i < aoa.length; i++) {
+      const r = aoa[i]; if (!r || (isBlank(r[item]) && isBlank(r[upc]))) continue;
+      rows.push(Array.from({ length: base }, (_, j) => r[j] === undefined ? null : r[j]));
+    }
+    return { header, rows, item, upc, byPos: [] };
+  }
+  function indexCheatsheet(cs) {
+    cs.byItem = new Map(); cs.byUpc = new Map();
+    cs.rows.forEach((r, i) => {
+      const ik = itemKey(r[cs.item]), uk = upcKey(r[cs.upc]);
+      if (ik && !cs.byItem.has(ik)) cs.byItem.set(ik, i);
+      if (uk && !cs.byUpc.has(uk)) cs.byUpc.set(uk, i);
+    });
+    return cs;
+  }
+  // One row per item (same ITEM NUMBER added up). On the cheatsheet: matched by ITEM NUMBER, or by UPC when a line has no item number.
+  function buildOrderFormat(rows, cs) {
+    const groups = new Map();
+    for (const r of rows) {
+      const ik = itemKey(r.Order_id), uk = upcKey(r['upc/gtin']);
+      const key = ik ? 'i' + ik : 'u' + uk;
+      let g = groups.get(key);
+      if (!g) { g = { item: r.Order_id, ik, upc: uk, qty: 0, blank: 0, lines: 0 }; groups.set(key, g); }
+      g.lines++;
+      if (typeof r.Order_quantity === 'number') g.qty += r.Order_quantity; else g.blank++;
+    }
+    const cheat = [], regular = [];
+    for (const g of groups.values()) {
+      g.qty = g.blank === g.lines ? '' : Math.round(g.qty * 1e6) / 1e6;
+      const ci = !cs ? undefined : g.ik ? cs.byItem.get(g.ik) : cs.byUpc.get(g.upc);
+      if (ci !== undefined) cheat.push({ ...g, ci }); else regular.push(g);
+    }
+    cheat.sort((a, b) => a.ci - b.ci);
+    const n = g => g.ik && /^\d+$/.test(g.ik) ? Number(g.ik) : Infinity;
+    regular.sort((a, b) => n(a) - n(b) || String(a.ik || a.upc).localeCompare(String(b.ik || b.upc)));
+    return { cheat, regular };
+  }
   /* ===END CORE=== */
 
   /* ---------- Formatting ---------- */
@@ -505,6 +568,29 @@ details.map summary { cursor: pointer; font-weight: 600; }
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* storage unavailable */ } }
   };
+  // The cheatsheet (thousands of rows) is kept in IndexedDB; localStorage is too small for it.
+  const idb = {
+    open() {
+      return new Promise((res, rej) => {
+        const q = indexedDB.open('order-template-maker', 1);
+        q.onupgradeneeded = () => q.result.createObjectStore('kv');
+        q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+      });
+    },
+    async run(mode, fn) {
+      const db = await idb.open();
+      try {
+        return await new Promise((res, rej) => {
+          const tx = db.transaction('kv', mode), st = tx.objectStore('kv');
+          let out = null; const q = fn(st); if (q) q.onsuccess = () => { out = q.result ?? null; };
+          tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+        });
+      } finally { db.close(); }
+    },
+    async get(k) { try { return await idb.run('readonly', st => st.get(k)); } catch (e) { return null; } },
+    async set(k, v) { try { await idb.run('readwrite', st => st.put(v, k)); return true; } catch (e) { return false; } },
+    async del(k) { try { await idb.run('readwrite', st => st.delete(k)); return true; } catch (e) { return false; } }
+  };
   function loadCats() {
     const m = new Map(), o = store.get('otm.cats.root');
     if (o && typeof o === 'object') for (const [a, v] of Object.entries(o)) if (typeof v === 'string' && v) m.set(a, v);
@@ -528,7 +614,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
     includeHeader: !!store.get('otm.includeHeader'),
     key: remember ? (store.get('otm.key') || '') : '',
     remember,
-    k: { kind: 'idle', text: '' }, kBusy: false, kAuto: true
+    k: { kind: 'idle', text: '' }, kBusy: false, kAuto: true,
+    cs: null, csErr: '', csBusy: true
   };
   const attempted = new Set();
 
@@ -541,7 +628,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
     rulesList: $('rulesList'), orderDate: $('orderDate'), dateHint: $('dateHint'), incHeader: $('incHeader'),
     xlsxBtn: $('xlsxBtn'), copyBtn: $('copyBtn'), stats: $('stats'), notes: $('notes'), tbl: $('tbl'),
     leftTbl: $('leftTbl'), leftCount: $('leftCount'), leftBtn: $('leftBtn'), fallback: $('fallback'), fallbackText: $('fallbackText'),
-    toast: $('toast'), mapList: $('mapList')
+    toast: $('toast'), mapList: $('mapList'),
+    file3: $('file3'), drop3: $('drop3'), csStatus: $('csStatus'), csClear: $('csClear'), ofBtn: $('ofBtn')
   };
 
   /* ---------- Sign in (same o2i Google login as the Offer Sheet Maker) ---------- */
@@ -764,9 +852,37 @@ details.map summary { cursor: pointer; font-weight: 600; }
       </ul>`;
   }
 
+  // The cheatsheet applies to KeHE orders. It is skipped only when every line names a distributor and none is KeHE.
+  function csApplies() {
+    const d = state.rows.map(r => r.Distributor.toLowerCase());
+    return !d.length || d.some(x => !x || x.includes('kehe'));
+  }
+  function renderCheatsheet() {
+    const cs = state.cs;
+    let kind = 'idle', t;
+    if (state.csBusy) { kind = 'busy'; t = 'Opening the saved cheatsheet…'; }
+    else if (state.csErr) { kind = 'err'; t = state.csErr; }
+    else if (!cs) t = 'No cheatsheet yet. Drop this month’s KeHE cheatsheet once; it’s kept for next time.';
+    else {
+      const days = Math.floor((Date.now() - cs.savedAt) / 86400000);
+      const when = new Date(cs.savedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      kind = days > 35 || !cs.saved ? 'warn' : 'ok';
+      t = `${cs.fileName} · ${plural(cs.rows.length, 'item', 'items')} · added ${when}`;
+      if (!cs.saved) t += ' · couldn’t be saved in this browser, so it’s only kept until you close the page';
+      else if (days > 35) t += ` · ${days} days old, drop the new month’s cheatsheet`;
+      if (state.rows.length) {
+        if (!csApplies()) { kind = 'warn'; t += ' · not used: these order lines aren’t KeHE'; }
+        else { const of = buildOrderFormat(state.rows, cs); t += ` · this order: ${of.cheat.length} on cheatsheet, ${of.regular.length} regular`; }
+      }
+    }
+    els.csStatus.dataset.kind = kind;
+    els.csStatus.innerHTML = (kind === 'busy' ? '<span class="spin" aria-hidden="true"></span>' : '') + `<span>${esc(t)}</span>`;
+    els.csClear.disabled = !cs;
+  }
+
   function renderOutput() {
     const rows = state.rows, has = rows.length > 0;
-    els.xlsxBtn.disabled = !has; els.copyBtn.disabled = !has;
+    els.xlsxBtn.disabled = !has; els.copyBtn.disabled = !has; els.ofBtn.disabled = !has;
     const units = rows.reduce((a, r) => a + (typeof r.Order_quantity === 'number' ? r.Order_quantity : 0), 0);
     const cost = rows.reduce((a, r) => a + (typeof r.Order_quantity === 'number' && typeof r.Unit_price === 'number' ? r.Order_quantity * r.Unit_price : 0), 0);
     const clients = new Set(rows.map(r => r.Client.toLowerCase()).filter(Boolean)).size;
@@ -835,7 +951,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
       ['Target_sell_price', 'File 1 90Days Average'], ['profit', 'File 1 Profit Per Unit'], ['Roi', 'File 1 ROI'],
       ['Breakeven_price', 'File 1 Breakeven'], ['Distributor', 'File 1 DISTRIBUTOR'],
       ['Date_ordered', 'Friday of the current week, Sunday to Saturday, US Eastern time'],
-      ['Order_id', 'File 2 ITEM NUMBER, matched by UPC'], ['Invoice_number', 'Left blank'], ['Notes', 'Left blank'], ['Client', 'File 1 Client']
+      ['Order_id', 'File 2 ITEM NUMBER, matched by UPC'], ['Invoice_number', 'Left blank'], ['Notes', 'Left blank'], ['Client', 'File 1 Client'],
+      ['Order format', 'One row per item, ORDER QTY = Order_quantity added up. Items on the KeHE cheatsheet (matched by ITEM NUMBER) go on the cheatsheet tab with its columns; the rest go on the regular tab.']
     ];
     els.mapList.innerHTML = MAP.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
@@ -846,7 +963,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
   }
 
   function refresh(auto = true) {
-    compute(); renderO2i(); renderRules(); renderOutput(); renderLeft(); renderKeepa(); renderDateHint();
+    compute(); renderO2i(); renderRules(); renderOutput(); renderLeft(); renderKeepa(); renderDateHint(); renderCheatsheet();
     if (auto) maybeAutoKeepa();
   }
 
@@ -901,6 +1018,54 @@ details.map summary { cursor: pointer; font-weight: 600; }
     const wb = X.utils.book_new();
     X.utils.book_append_sheet(wb, ws, 'Left out');
     return X.write(wb, { bookType: 'xlsx', type: 'array' });
+  }
+  // Order format: tab "cheatsheet" (the cheatsheet's own columns + ORDER QTY) and tab "regular" (ITEM NUMBER · UPC · ORDER QTY · SP ORDER ?).
+  const CS_HEADER = ['DC27', 'ITEM', 'UPC', 'BRAND', 'DESCRIPTION', 'SIZE', 'UOM', 'UOS', 'PACK', 'DC \nWHLSL', 'DC \nRETAIL', 'ITEM STATUS', 'NET DEAL', 'USA WHOLESALE SPECIAL PRICING', 'UNTIL DATE', 'ORDER QTY', 'SP ORDER ?'];
+  const upcNum = k => /^\d{1,15}$/.test(k) ? Number(k) : k;
+  function cellOf(v, z) {
+    if (typeof v === 'number') return z ? { t: 'n', v, z } : { t: 'n', v };
+    if (typeof v === 'boolean') return { t: 'b', v };
+    return { t: 's', v: String(v) };
+  }
+  function orderFormatBuffer(of, cs) {
+    const X = window.XLSX, enc = (r, c) => X.utils.encode_cell({ r, c });
+    const head = cs ? cs.header : CS_HEADER, qc = head.length - 2, upcCol = cs ? cs.upc : 2;
+    const w1 = {};
+    head.forEach((h, c) => { w1[enc(0, c)] = { t: 's', v: h }; });
+    of.cheat.forEach((g, i) => {
+      cs.rows[g.ci].forEach((v, c) => { if (!isBlank(v)) w1[enc(i + 1, c)] = cellOf(v, c === upcCol || c === cs.item ? '0' : ''); });
+      if (g.qty !== '') w1[enc(i + 1, qc)] = { t: 'n', v: g.qty };
+    });
+    w1['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: of.cheat.length, c: head.length - 1 } });
+    w1['!cols'] = head.map(h => { const k = norm(h); return { wch: k === 'description' ? 30 : k === 'brand' ? 22 : k.startsWith('usawholesale') ? 16 : k === 'untildate' ? 20 : k === 'upc' ? 15 : k === 'item' ? 10 : k === 'sporder' ? 11 : 9 }; });
+    const w2 = {}, rh = ['ITEM NUMBER', 'UPC', 'ORDER QTY', 'SP ORDER ?'];
+    rh.forEach((h, c) => { w2[enc(0, c)] = { t: 's', v: h }; });
+    of.regular.forEach((g, i) => {
+      const item = idOut(g.item);
+      if (item !== '') w2[enc(i + 1, 0)] = cellOf(item);
+      if (g.upc) w2[enc(i + 1, 1)] = cellOf(upcNum(g.upc), '0');
+      if (g.qty !== '') w2[enc(i + 1, 2)] = { t: 'n', v: g.qty };
+    });
+    w2['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: of.regular.length, c: rh.length - 1 } });
+    w2['!cols'] = [{ wch: 14 }, { wch: 15 }, { wch: 11 }, { wch: 11 }];
+    const wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, w1, 'cheatsheet');
+    X.utils.book_append_sheet(wb, w2, 'regular');
+    return X.write(wb, { bookType: 'xlsx', type: 'array' });
+  }
+  // File name like Kehe_DC27_12-18-2026_sb.xlsx: the cheatsheet's DC, or the lines' distributor.
+  function orderFormatName(useCs) {
+    const [y, m, d] = (state.orderDate || isoOf(nyToday())).split('-');
+    let who = '';
+    const dc = useCs && state.cs ? String(state.cs.header[0] || '').replace(/\s+/g, '').toUpperCase() : '';
+    if (/^DC\d+$/.test(dc)) who = 'Kehe_' + dc;
+    else {
+      const cnt = new Map();
+      for (const r of state.rows) if (r.Distributor) cnt.set(r.Distributor, (cnt.get(r.Distributor) || 0) + 1);
+      const top = [...cnt].sort((a, b) => b[1] - a[1])[0];
+      who = top ? top[0].replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '_') : 'Order';
+    }
+    return `${who}_${m}-${d}-${y}_sb.xlsx`;
   }
   function download(filename, buf) {
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -980,6 +1145,25 @@ details.map summary { cursor: pointer; font-weight: 600; }
     });
   }
 
+  async function loadCheatsheet(file) {
+    if (!file) return;
+    await withDrop(els.drop3, els.file3, async () => {
+      state.csErr = '';
+      try {
+        const p = bestParsed(await readSheets(file), parseCheatsheet);
+        if (!p) throw new UserError(`No header row with ITEM, UPC and NET DEAL found in “${file.name}”. Is it the KeHE cheatsheet?`);
+        if (!p.rows.length) throw new UserError(`“${file.name}” has a header but no items.`);
+        const rec = { fileName: file.name, savedAt: Date.now(), header: p.header, rows: p.rows, item: p.item, upc: p.upc };
+        const saved = await idb.set('cheatsheet', rec);
+        state.cs = indexCheatsheet({ ...rec, saved });
+        toast(saved ? `Cheatsheet saved: ${plural(p.rows.length, 'item', 'items')}` : `Read ${file.name}, but this browser wouldn’t save it`);
+      } catch (e) {
+        state.csErr = e instanceof UserError ? e.message : `Something went wrong reading “${file.name}”: ${e && e.message ? e.message : e}`;
+      }
+      renderCheatsheet();
+    });
+  }
+
   /* ---------- Events ---------- */
   function wireDrop(drop, input, fn) {
     input.addEventListener('change', () => fn(input.files && input.files[0]));
@@ -989,6 +1173,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
   }
   wireDrop(els.drop1, els.file1, loadFile1);
   wireDrop(els.drop2, els.file2, loadFile2);
+  wireDrop(els.drop3, els.file3, loadCheatsheet);
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => e.preventDefault());
 
@@ -1044,12 +1229,37 @@ details.map summary { cursor: pointer; font-weight: 600; }
     toast(`Downloaded ${name}`);
   });
 
+  els.ofBtn.addEventListener('click', () => {
+    if (!state.rows.length) return;
+    const useCs = !!state.cs && csApplies();
+    const of = buildOrderFormat(state.rows, useCs ? state.cs : null);
+    let buf;
+    try { buf = orderFormatBuffer(of, useCs ? state.cs : null); } catch (e) { toast('Couldn’t build the order format.'); return; }
+    const name = orderFormatName(useCs);
+    download(name, buf);
+    const blank = [...of.cheat, ...of.regular].filter(g => g.qty === '').length;
+    let msg = `Downloaded ${name}: ${of.cheat.length} cheatsheet, ${of.regular.length} regular`;
+    if (!state.cs) msg += '. No cheatsheet loaded, so every item is on the regular tab';
+    else if (!useCs) msg += '. These lines aren’t KeHE, so the cheatsheet wasn’t used';
+    if (blank) msg += `. ${plural(blank, 'item has', 'items have')} no quantity`;
+    toast(msg + '.');
+  });
+  els.csClear.addEventListener('click', async () => {
+    state.cs = null; state.csErr = '';
+    await idb.del('cheatsheet');
+    renderCheatsheet(); toast('Cheatsheet removed from this browser');
+  });
+
   /* ---------- Boot ---------- */
   els.orderDate.value = state.orderDate;
   els.incHeader.checked = state.includeHeader;
   els.kKey.value = state.key;
   els.kRemember.checked = state.remember;
   renderMap(); renderFiles(); refresh(false);
+  idb.get('cheatsheet').then(rec => {
+    if (rec && Array.isArray(rec.rows) && Array.isArray(rec.header) && !state.cs) state.cs = indexCheatsheet({ ...rec, saved: true });
+    state.csBusy = false; renderCheatsheet();
+  });
 })();
 </script>
 </body>
