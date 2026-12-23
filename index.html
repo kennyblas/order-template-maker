@@ -507,21 +507,30 @@ details.map summary { cursor: pointer; font-weight: 600; }
     }
     return { header, rows, item, upc, byPos: [] };
   }
+  // Cheatsheet rows by UPC (leading zeros ignored). A UPC listed twice keeps every row; see csRowFor.
   function indexCheatsheet(cs) {
-    cs.byItem = new Map(); cs.byUpc = new Map();
+    cs.byUpc = new Map();
     cs.rows.forEach((r, i) => {
-      const ik = itemKey(r[cs.item]), uk = upcKey(r[cs.upc]);
-      if (ik && !cs.byItem.has(ik)) cs.byItem.set(ik, i);
-      if (uk && !cs.byUpc.has(uk)) cs.byUpc.set(uk, i);
+      const uk = upcKey(r[cs.upc]);
+      if (!uk) return;
+      if (!cs.byUpc.has(uk)) cs.byUpc.set(uk, []);
+      cs.byUpc.get(uk).push(i);
     });
     return cs;
   }
-  // One row per item (same ITEM NUMBER added up). On the cheatsheet: matched by ITEM NUMBER, or by UPC when a line has no item number.
+  // Matched by UPC. If the cheatsheet lists the UPC more than once, the row with the same ITEM NUMBER wins, else the first.
+  function csRowFor(cs, uk, ik) {
+    const list = uk ? cs.byUpc.get(uk) : null;
+    if (!list) return undefined;
+    const same = list.find(i => itemKey(cs.rows[i][cs.item]) === ik);
+    return same !== undefined ? same : list[0];
+  }
+  // One row per UPC (the same UPC ordered for several clients is added up). On the cheatsheet when its UPC is listed there.
   function buildOrderFormat(rows, cs) {
     const groups = new Map();
     for (const r of rows) {
       const ik = itemKey(r.Order_id), uk = upcKey(r['upc/gtin']);
-      const key = ik ? 'i' + ik : 'u' + uk;
+      const key = uk ? 'u' + uk : 'i' + ik;
       let g = groups.get(key);
       if (!g) { g = { item: r.Order_id, ik, upc: uk, qty: 0, blank: 0, lines: 0 }; groups.set(key, g); }
       g.lines++;
@@ -530,13 +539,32 @@ details.map summary { cursor: pointer; font-weight: 600; }
     const cheat = [], regular = [];
     for (const g of groups.values()) {
       g.qty = g.blank === g.lines ? '' : Math.round(g.qty * 1e6) / 1e6;
-      const ci = !cs ? undefined : g.ik ? cs.byItem.get(g.ik) : cs.byUpc.get(g.upc);
+      const ci = cs ? csRowFor(cs, g.upc, g.ik) : undefined;
       if (ci !== undefined) cheat.push({ ...g, ci }); else regular.push(g);
     }
     cheat.sort((a, b) => a.ci - b.ci);
     const n = g => g.ik && /^\d+$/.test(g.ik) ? Number(g.ik) : Infinity;
     regular.sort((a, b) => n(a) - n(b) || String(a.ik || a.upc).localeCompare(String(b.ik || b.upc)));
     return { cheat, regular };
+  }
+  // The cheatsheet's month: from its file name (2026_DECEMBER_CHEATSHEET.xlsx), else the month it was dropped in.
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  function csMonth(fileName, savedAt) {
+    const n = String(fileName || '').toLowerCase();
+    let m = MONTHS.findIndex(x => n.includes(x));
+    if (m < 0) { const a = /(^|[^a-z])(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)([^a-z]|$)/.exec(n); if (a) m = MONTHS.findIndex(x => x.startsWith(a[2].slice(0, 3))); }
+    const y = /(^|\D)(20\d\d)(\D|$)/.exec(n);
+    if (m >= 0) return { m: m + 1, y: y ? Number(y[2]) : null };
+    const d = new Date(savedAt);
+    return { m: d.getMonth() + 1, y: d.getFullYear() };
+  }
+  // null when the order date is in the cheatsheet's month; otherwise both months, for the warning.
+  function monthMismatch(cs, orderIso) {
+    if (!cs || !orderIso) return null;
+    const [oy, om] = orderIso.split('-').map(Number), c = csMonth(cs.fileName, cs.savedAt);
+    if (c.m === om && (c.y === null || c.y === oy)) return null;
+    const name = (y, m) => MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1) + (y ? ' ' + y : '');
+    return { cs: name(c.y, c.m), order: name(oy, om), orderMonth: name(null, om) };
   }
   /* ===END CORE=== */
 
@@ -864,12 +892,12 @@ details.map summary { cursor: pointer; font-weight: 600; }
     else if (state.csErr) { kind = 'err'; t = state.csErr; }
     else if (!cs) t = 'No cheatsheet yet. Drop this month’s KeHE cheatsheet once; it’s kept for next time.';
     else {
-      const days = Math.floor((Date.now() - cs.savedAt) / 86400000);
       const when = new Date(cs.savedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      kind = days > 35 || !cs.saved ? 'warn' : 'ok';
+      const mm = monthMismatch(cs, state.orderDate);
+      kind = mm ? 'err' : !cs.saved ? 'warn' : 'ok';
       t = `${cs.fileName} · ${plural(cs.rows.length, 'item', 'items')} · added ${when}`;
+      if (mm) t = `Wrong month: this cheatsheet is for ${mm.cs}, but the order date is in ${mm.order}. Drop the ${mm.orderMonth} cheatsheet. · ` + t;
       if (!cs.saved) t += ' · couldn’t be saved in this browser, so it’s only kept until you close the page';
-      else if (days > 35) t += ` · ${days} days old, drop the new month’s cheatsheet`;
       if (state.rows.length) {
         if (!csApplies()) { kind = 'warn'; t += ' · not used: these order lines aren’t KeHE'; }
         else { const of = buildOrderFormat(state.rows, cs); t += ` · this order: ${of.cheat.length} on cheatsheet, ${of.regular.length} regular`; }
@@ -912,6 +940,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
     if (pend) pills.push(`<span class="pill warn">${plural(pend, 'line is', 'lines are')} waiting for a Keepa category</span>`);
     if (none) pills.push(`<span class="pill warn">${plural(none, 'line has', 'lines have')} no category on Keepa</span>`);
     if (state.left.length) pills.push(`<span class="pill bad">${plural(state.left.length, 'row', 'rows')} left out, listed below</span>`);
+    const mm = has && state.cs && csApplies() ? monthMismatch(state.cs, state.orderDate) : null;
+    if (mm) pills.push(`<span class="pill bad">Order format: cheatsheet is for ${esc(mm.cs)}, order date is in ${esc(mm.order)}</span>`);
     els.notes.innerHTML = `<span class="excl">Kept <b>${int.format(rows.length)}</b> of <b>${int.format(state.total)}</b> rows.</span>${pills.join('')}`;
 
     if (!has) { els.tbl.innerHTML = '<tbody><tr><td class="empty">No row passes all five rules. The reasons are listed under Left out.</td></tr></tbody>'; return; }
@@ -952,7 +982,7 @@ details.map summary { cursor: pointer; font-weight: 600; }
       ['Breakeven_price', 'File 1 Breakeven'], ['Distributor', 'File 1 DISTRIBUTOR'],
       ['Date_ordered', 'Friday of the current week, Sunday to Saturday, US Eastern time'],
       ['Order_id', 'File 2 ITEM NUMBER, matched by UPC'], ['Invoice_number', 'Left blank'], ['Notes', 'Left blank'], ['Client', 'File 1 Client'],
-      ['Order format', 'One row per item, ORDER QTY = Order_quantity added up. Items on the KeHE cheatsheet (matched by ITEM NUMBER) go on the cheatsheet tab with its columns; the rest go on the regular tab.']
+      ['Order format', 'One row per UPC, ORDER QTY = Order_quantity added up. Items on the KeHE cheatsheet (matched by UPC) go on the cheatsheet tab with its columns; the rest go on the regular tab. Warns when the order date isn’t in the cheatsheet’s month.']
     ];
     els.mapList.innerHTML = MAP.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
@@ -1240,7 +1270,8 @@ details.map summary { cursor: pointer; font-weight: 600; }
     const name = orderFormatName(useCs);
     download(name, buf);
     const blank = [...of.cheat, ...of.regular].filter(g => g.qty === '').length;
-    let msg = `Downloaded ${name}: ${of.cheat.length} cheatsheet, ${of.regular.length} regular`;
+    const mm = useCs ? monthMismatch(state.cs, state.orderDate) : null;
+    let msg = `${mm ? `Heads up: cheatsheet is for ${mm.cs}, order date is in ${mm.order}. ` : ''}Downloaded ${name}: ${of.cheat.length} cheatsheet, ${of.regular.length} regular`;
     if (!state.cs) msg += '. No cheatsheet loaded, so every item is on the regular tab';
     else if (!useCs) msg += '. These lines aren’t KeHE, so the cheatsheet wasn’t used';
     if (blank) msg += `. ${plural(blank, 'item has', 'items have')} no quantity`;
