@@ -27,3 +27,13 @@ Tracking_code (blank) · Asin · upc/gtin · Brand (File 1) · Product_name (Fil
 Bundle_size · Unit_price · Order_quantity (Recommended Qty. × Bundle Size) · Target_sell_price (90Days Average) · profit · Roi ·
 Breakeven_price · Distributor · Date_ordered (Friday of the current Sunday-to-Saturday week, US Eastern time) ·
 Order_id (File 2 ITEM NUMBER) · Invoice_number (blank) · Notes (blank) · Client
+
+## Order format
+
+**Download order format** makes `Kehe_DC27_<date>_sb.xlsx` with two tabs:
+
+- **cheatsheet**: order items found on the KeHE cheatsheet (matched by ITEM NUMBER), with the cheatsheet's own columns plus ORDER QTY.
+- **regular**: everything else, as ITEM NUMBER · UPC · ORDER QTY · SP ORDER ?.
+
+The same item ordered for several clients is one row with the quantities added up.
+Drop the month's cheatsheet in step 3 once; the page keeps it in the browser until a new one is dropped.
