@@ -32,8 +32,9 @@ Order_id (File 2 ITEM NUMBER) · Invoice_number (blank) · Notes (blank) · Clie
 
 **Download order format** makes `Kehe_DC27_<date>_sb.xlsx` with two tabs:
 
-- **cheatsheet**: order items found on the KeHE cheatsheet (matched by ITEM NUMBER), with the cheatsheet's own columns plus ORDER QTY.
+- **cheatsheet**: order items found on the KeHE cheatsheet (matched by UPC), with the cheatsheet's own columns plus ORDER QTY.
 - **regular**: everything else, as ITEM NUMBER · UPC · ORDER QTY · SP ORDER ?.
 
-The same item ordered for several clients is one row with the quantities added up.
+The same UPC ordered for several clients is one row with the quantities added up.
+The page warns (in step 3, next to the order lines, and when downloading) if the order date isn't in the cheatsheet's month, taken from its file name, e.g. 2026_DECEMBER_CHEATSHEET.xlsx.
 Drop the month's cheatsheet in step 3 once; the page keeps it in the browser until a new one is dropped.
